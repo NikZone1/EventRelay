@@ -1,5 +1,6 @@
 
 import { runDeliveryWorker, stopDeliveryWorker } from "../workers/delivery.js";
+import { validateRuntimeConfig } from "../config/env.js";
 
 let shuttingDown = false;
 
@@ -21,8 +22,20 @@ async function shutdown(signal) {
 process.once("SIGINT", () => void shutdown("SIGINT"));
 process.once("SIGTERM", () => void shutdown("SIGTERM"));
 
-runDeliveryWorker().catch(async (error) => {
-  console.error("Delivery worker failed:", error);
-  await shutdown("startup failure");
+let configurationValid = true;
+
+try {
+  validateRuntimeConfig();
+} catch (error) {
+  console.error("Delivery worker configuration invalid:", error.message);
   process.exitCode = 1;
-});
+  configurationValid = false;
+}
+
+if (configurationValid) {
+  runDeliveryWorker().catch(async (error) => {
+    console.error("Delivery worker failed:", error);
+    await shutdown("startup failure");
+    process.exitCode = 1;
+  });
+}

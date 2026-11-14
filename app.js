@@ -1,5 +1,8 @@
 import express from "express";
+import { pathToFileURL } from "node:url";
 import apiRoutes from "./routes/index.js";
+import { env, validateRuntimeConfig } from "./config/env.js";
+import { pool } from "./config/db.js";
 
 const app = express();
 
@@ -38,3 +41,62 @@ app.use((err, req, res, next) => {
 });
 
 export default app;
+
+let server = null;
+let shuttingDown = false;
+
+function startServer() {
+  if (server) return server;
+
+  validateRuntimeConfig();
+  server = app.listen(env.port, () => {
+    console.log(`EventRelay running on port ${env.port}`);
+  });
+
+  process.once("SIGINT", () => void shutdown("SIGINT"));
+  process.once("SIGTERM", () => void shutdown("SIGTERM"));
+
+  return server;
+}
+
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+
+  console.log(`Received ${signal}. Shutting down API server...`);
+
+  if (server?.listening) {
+    const closeServer = new Promise((resolve, reject) => {
+      server.close((error) => {
+        if (error) reject(error);
+        else resolve();
+      });
+    });
+    const timeout = new Promise((_, reject) => {
+      setTimeout(
+        () => reject(new Error("API server shutdown timed out")),
+        10_000,
+      ).unref();
+    });
+
+    try {
+      await Promise.race([closeServer, timeout]);
+    } catch (error) {
+      console.error("API server listener shutdown failed:", error.message);
+      process.exitCode = 1;
+    }
+  }
+
+  try {
+    await pool.end();
+  } catch (error) {
+    console.error("PostgreSQL pool shutdown failed:", error.message);
+    process.exitCode = 1;
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  startServer();
+}
+
+export { server, shutdown, startServer };

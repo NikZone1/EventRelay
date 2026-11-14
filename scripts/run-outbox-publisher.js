@@ -1,5 +1,6 @@
 
 import { pool } from "../config/db.js";
+import { validateRuntimeConfig } from "../config/env.js";
 import {
   connectKafkaProducer,
   disconnectKafkaProducer,
@@ -50,6 +51,7 @@ process.once("SIGTERM", () => {
 });
 
 try {
+  validateRuntimeConfig();
   await connectKafkaProducer();
 
   workerPromise = runOutboxPublisher({

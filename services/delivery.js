@@ -1,4 +1,3 @@
-
 import { pool } from "../config/db.js";
 
 export async function createDeliveriesForEvent({ tenantId, eventId }) {
@@ -16,9 +15,10 @@ export async function createDeliveriesForEvent({ tenantId, eventId }) {
     );
 
     if (eventResult.rows.length === 0) {
-      throw new Error("Event not found for the specified tenant");
+      const error = new Error("Event not found for the specified tenant");
+      error.code = "EVENT_NOT_FOUND";
+      throw error;
     }
-
     const event = eventResult.rows[0];
 
     // Find matching subscriptions only for active endpoints

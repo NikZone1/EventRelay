@@ -1,7 +1,14 @@
+
 import { Kafka, logLevel } from "kafkajs";
 import { env } from "../config/env.js";
 import { pool } from "../config/db.js";
+import {
+  connectKafkaProducer,
+  disconnectKafkaProducer,
+  publishDeadLetterMessage,
+} from "../config/kafka.js";
 import { createDeliveriesForEvent } from "../services/delivery.js";
+import { processDeliveryMessage } from "../services/kafkaMessage.js";
 
 const kafka = new Kafka({
   clientId: "eventrelay-delivery-worker",
@@ -14,19 +21,33 @@ const consumer = kafka.consumer({
 });
 
 let connected = false;
+let producerConnected = false;
 let stopping = false;
 
+async function commitMessageOffset({ topic, partition, offset }) {
+  await consumer.commitOffsets([
+    {
+      topic,
+      partition,
+      offset: (BigInt(offset) + 1n).toString(),
+    },
+  ]);
+}
+
 export async function runDeliveryWorker() {
-  if (connected) {
+  if (connected || producerConnected) {
     throw new Error("Delivery worker is already running");
   }
 
   stopping = false;
 
-  await consumer.connect();
-  connected = true;
-
   try {
+    await connectKafkaProducer();
+    producerConnected = true;
+
+    await consumer.connect();
+    connected = true;
+
     await consumer.subscribe({
       topic: env.kafka.topic,
       fromBeginning: false,
@@ -36,48 +57,36 @@ export async function runDeliveryWorker() {
 
     await consumer.run({
       autoCommit: false,
+
       eachMessage: async ({ topic, partition, message }) => {
         if (stopping) return;
 
-        let payload;
+        const result = await processDeliveryMessage({
+          topic,
+          partition,
+          message,
 
-        try {
-          payload = JSON.parse(message.value?.toString() ?? "");
-        } catch {
-          throw new Error("Invalid JSON in Kafka message");
-        }
+          createDeliveries: createDeliveriesForEvent,
 
-        const { messageVersion, eventId, tenantId } = payload;
+          publishDeadLetter: publishDeadLetterMessage,
 
-        if (
-          messageVersion !== 1 ||
-          typeof eventId !== "string" ||
-          typeof tenantId !== "string"
-        ) {
-          throw new Error("Invalid EventRelay Kafka message");
-        }
-
-        // Durable PostgreSQL processing happens before offset commit.
-        const result = await createDeliveriesForEvent({
-          tenantId,
-          eventId,
+          commitOffset: commitMessageOffset,
         });
 
-        console.log("Event processed:", result);
-
-        // Commit the next offset only after PostgreSQL commits.
-        await consumer.commitOffsets([
-          {
-            topic,
-            partition,
-            offset: (BigInt(message.offset) + 1n).toString(),
-          },
-        ]);
+        console.log("Kafka message processed:", result);
       },
     });
   } catch (error) {
-    await consumer.disconnect().catch(() => {});
-    connected = false;
+    if (connected) {
+      await consumer.disconnect().catch(() => {});
+      connected = false;
+    }
+
+    if (producerConnected) {
+      await disconnectKafkaProducer().catch(() => {});
+      producerConnected = false;
+    }
+
     throw error;
   }
 }
@@ -91,6 +100,12 @@ export async function stopDeliveryWorker() {
     connected = false;
   }
 
+  if (producerConnected) {
+    await disconnectKafkaProducer();
+    producerConnected = false;
+  }
+
   await pool.end();
+
   console.log("Delivery worker stopped");
 }

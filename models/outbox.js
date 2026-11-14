@@ -21,10 +21,14 @@ export async function claimOutboxEvents(
       FROM outbox_events
       WHERE published_at IS NULL
         AND (
+          next_attempt_at IS NULL
+          OR next_attempt_at <= NOW()
+        )
+        AND (
           locked_until IS NULL
           OR locked_until <= NOW()
         )
-      ORDER BY created_at, id
+      ORDER BY COALESCE(next_attempt_at, created_at), created_at, id
       FOR UPDATE SKIP LOCKED
       LIMIT $1
     ),
@@ -87,16 +91,21 @@ export async function markOutboxPublished(
 
 export async function releaseOutboxClaim(
   db,
-  { outboxId, publisherId, error }
+  { outboxId, publisherId, error, retryDelayMs = 0 }
 ) {
+  if (!Number.isSafeInteger(retryDelayMs) || retryDelayMs < 0) {
+    throw new Error("retryDelayMs must be a non-negative safe integer");
+  }
+
   await db.query(
     `UPDATE outbox_events
      SET locked_by = NULL,
          locked_until = NULL,
+         next_attempt_at = NOW() + ($4 * INTERVAL '1 millisecond'),
          last_error = $3
      WHERE id = $1
        AND locked_by = $2
        AND published_at IS NULL`,
-    [outboxId, publisherId, String(error).slice(0, 2000)]
+    [outboxId, publisherId, String(error).slice(0, 2000), retryDelayMs]
   );
 }

@@ -155,8 +155,9 @@ DATABASE_URL=
 
 KAFKA_BROKERS=localhost:9092
 KAFKA_TOPIC=eventrelay.events
+KAFKA_DLQ_TOPIC=eventrelay.events.dlq
 
-WEBHOOK_ENCRYPTION_KEY=your_encryption_key
+WEBHOOK_ENCRYPTION_KEY=<base64-encoded-32-byte-key>
 ```
 
 Update the configuration according to your local PostgreSQL and Kafka setup.
@@ -171,7 +172,15 @@ Ensure PostgreSQL is running and the `eventrelay` database exists.
 npm run migrate:up
 ```
 
-### 5. Start the Application
+### 5. Start Kafka
+
+The included Compose file starts a single-node Kafka broker for local development:
+
+```bash
+docker compose up -d
+```
+
+### 6. Start the Application Components
 
 Start the API server:
 
@@ -179,7 +188,13 @@ Start the API server:
 npm run dev
 ```
 
-Start the delivery worker:
+Start the transactional outbox publisher:
+
+```bash
+npm run worker:outbox
+```
+
+Start the Kafka delivery consumer:
 
 ```bash
 npm run worker:delivery
@@ -192,6 +207,9 @@ npm run worker:delivery-sender
 ```
 
 Ensure PostgreSQL and Kafka are running before starting the application components.
+
+Startup validates the Kafka broker/topic settings and requires
+`WEBHOOK_ENCRYPTION_KEY` to decode to exactly 32 bytes.
 
 ---
 
@@ -223,13 +241,13 @@ Authorization: Bearer YOUR_API_KEY
 POST /api/eventRelay/v1/events
 Content-Type: application/json
 Authorization: Bearer YOUR_API_KEY
+Idempotency-Key: order-123-created
 ```
 
 Example request:
 
 ```json
 {
-  "idempotencyKey": "order-123-created",
   "eventType": "order.created",
   "payload": {
     "orderId": "123",
@@ -272,6 +290,11 @@ The retry policy includes:
 - Support for HTTP `Retry-After` headers.
 - Automatic dead-letter transition when retry limits are exhausted.
 
+Outbox publication uses a separate full-jitter exponential retry policy with a
+5-second initial delay cap, a 15-minute maximum delay cap, and no retry-count
+limit. Kafka acknowledgement always precedes the `published_at` database update,
+so a crash in that window can produce a duplicate Kafka message.
+
 ### Dead-Letter Replay
 
 Dead-letter deliveries can be manually replayed through an authenticated API endpoint.
@@ -312,7 +335,26 @@ node scripts/test-delivery-replay.js
 node scripts/test-delivery-replay-rollback.js
 node scripts/test-delivery-replay-api.js
 node scripts/test-delivery-exhaustion.js
+node scripts/test-kafka-message.js
+node scripts/test-kafka-producer.js
+node scripts/test-outbox-retry.js
+node scripts/test-outbox-recovery.js
+node scripts/test-concurrent-claims.js
+node scripts/test-kafka-ack-crash.js
+node scripts/test-delivery-persistence-failure.js
+node scripts/test-live-pipeline.js
+node scripts/test-kafka-failure-recovery.js
+node scripts/test-consumer-db-failure-recovery.js
+node scripts/test-api-shutdown.js
+node scripts/test-concurrent-events.js
+node scripts/test-payload-limit.js
 ```
+
+`test-http-transport.js` generates a fresh local PKCS#12 certificate containing
+its matching private key for each run, with `localhost` and `127.0.0.1` SANs.
+TLS verification remains enabled. Antivirus HTTPS interception can replace the
+local certificate and cause `UNABLE_TO_VERIFY_LEAF_SIGNATURE`; that is an
+environment-blocked result, not a reason to disable verification.
 
 The test suite covers:
 
@@ -324,6 +366,23 @@ The test suite covers:
 - Dead-letter replay and audit rollback.
 - Tenant isolation and API authentication.
 - Graceful handling of in-flight delivery requests.
+- Kafka publication, consumption, redelivery, and offset safety.
+- Outbox retry scheduling, crash recovery, and duplicate-publication safety.
+- Persistence failure after a successful webhook response.
+
+The live pipeline test requires PostgreSQL, the applied migrations, a valid
+`WEBHOOK_ENCRYPTION_KEY`, and Kafka running through Docker Compose. It creates
+isolated tenant data and cleans it up after the run.
+
+### Known limitations
+
+- EventRelay provides at-least-once webhook delivery. A webhook request that
+  completes after a sender lease expires may be sent again; receivers should
+  deduplicate using the event and delivery identifiers.
+- Kafka integration and live HTTPS transport tests require their local
+  infrastructure and test certificate prerequisites.
+- Endpoint deactivation prevents new claims and send-time requests, but cannot
+  cancel an HTTP request that has already started.
 
 ---
 
@@ -341,8 +400,7 @@ EventRelay/
 ├── services/        # Business logic and delivery services
 ├── workers/         # Background processing workers
 ├── tests/           # Additional test resources
-├── app.js            # Express application setup
-├── server.js         # Application entry point
+├── app.js            # Express application and entry point
 ├── package.json
 └── .env.example
 ```

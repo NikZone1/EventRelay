@@ -8,7 +8,10 @@ const kafka = new Kafka({
   logLevel: logLevel.ERROR,
 });
 
-const producer = kafka.producer();
+const producer = kafka.producer({
+  idempotent: true,
+  maxInFlightRequests: 5,
+});
 
 let isConnected = false;
 
@@ -32,10 +35,54 @@ export async function publishMessage({
 
   return producer.send({
     topic,
+    acks: -1,
     messages: [
       {
         key,
         value: JSON.stringify(value),
+      },
+    ],
+  });
+}
+
+export async function publishDeadLetterMessage({
+  sourceTopic,
+  partition,
+  offset,
+  key,
+  originalValue,
+  errorCode,
+  errorMessage,
+}) {
+  if (!isConnected) {
+    throw new Error("Kafka producer is not connected");
+  }
+
+  const deadLetterMessage = {
+    deadLetterVersion: 1,
+    source: {
+      topic: sourceTopic,
+      partition,
+      offset,
+    },
+    originalKey: key?.toString() ?? null,
+    originalValueBase64: originalValue
+      ? Buffer.from(originalValue).toString("base64")
+      : null,
+    error: {
+      code: errorCode,
+      message: errorMessage,
+    },
+    failedAt: new Date().toISOString(),
+  };
+
+  return producer.send({
+    topic: env.kafka.deadLetterTopic,
+    acks: -1,
+    messages: [
+      {
+        key: key?.toString() ?? null,
+        value: JSON.stringify(deadLetterMessage),
       },
     ],
   });

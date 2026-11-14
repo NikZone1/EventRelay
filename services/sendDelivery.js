@@ -10,6 +10,7 @@ export async function sendDelivery({
   deliveryId,
   workerId,
   httpPost = postWebhook,
+  completeDeliveryFn = completeDelivery,
 }) {
   const result = await pool.query(
     `SELECT
@@ -110,12 +111,23 @@ export async function sendDelivery({
     throw error;
   }
 
-  const completed = await completeDelivery(pool, {
-    deliveryId,
-    workerId,
-    responseStatus: response.statusCode,
-    responseBody: response.body,
-  });
+  let completed;
+
+  try {
+    completed = await completeDeliveryFn(pool, {
+      deliveryId,
+      workerId,
+      responseStatus: response.statusCode,
+      responseBody: response.body,
+    });
+  } catch (cause) {
+    const error = new Error(
+      "Webhook succeeded, but delivery success could not be persisted",
+      { cause },
+    );
+    error.code = "DELIVERY_PERSISTENCE_ERROR";
+    throw error;
+  }
 
   if (!completed) {
     const error = new Error(

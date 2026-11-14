@@ -98,6 +98,15 @@ export async function runDeliverySender({
               continue;
             }
 
+            if (error.code === "DELIVERY_PERSISTENCE_ERROR") {
+              console.error(
+                "Delivery success persistence failed; leaving the lease for recovery:",
+                delivery.id,
+                error.cause?.message ?? error.message,
+              );
+              continue;
+            }
+
             try {
               const decision = getRetryDecision({
                 attemptCount: delivery.attempt_count,

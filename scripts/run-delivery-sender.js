@@ -1,5 +1,6 @@
 
 import { pool } from "../config/db.js";
+import { validateRuntimeConfig } from "../config/env.js";
 import {
   runDeliverySender,
   stopDeliverySender,
@@ -19,6 +20,7 @@ process.once("SIGINT", () => shutdown("SIGINT"));
 process.once("SIGTERM", () => shutdown("SIGTERM"));
 
 try {
+  validateRuntimeConfig();
   await runDeliverySender();
 } catch (error) {
   console.error("Delivery sender failed:", error);

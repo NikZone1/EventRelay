@@ -4,12 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node --watch server.js",
-    "start": "node server.js",
+    "dev": "node --watch app.js",
+    "start": "node app.js",
     "migrate:up": "node-pg-migrate up --config-file migrations.cjs",
     "migrate:down": "node-pg-migrate down --config-file migrations.cjs",
     "worker:delivery": "node scripts/run-delivery-worker.js",
-    "worker:delivery-sender": "node scripts/run-delivery-sender.js"
+    "worker:delivery-sender": "node scripts/run-delivery-sender.js",
+    "worker:outbox": "node scripts/run-outbox-publisher.js"
   },
   "dependencies": {
     "dotenv": "^18.0.7",

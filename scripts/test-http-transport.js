@@ -1,18 +1,15 @@
 
 import https from "node:https";
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { postWebhook } from "../services/http.js";
+import { createTestCertificate } from "./test-http-certificate.js";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const certDir = path.join(here, "..", "tests", "certs");
+const testCertificate = createTestCertificate();
 
-const key = fs.readFileSync(path.join(certDir, "localhost-key.pem"));
-const cert = fs.readFileSync(path.join(certDir, "localhost-cert.pem"));
-
-const server = https.createServer({ key, cert }, (req, res) => {
+const server = https.createServer({
+  pfx: testCertificate.pfx,
+  passphrase: testCertificate.passphrase,
+}, (req, res) => {
   const chunks = [];
 
   req.on("data", (chunk) => chunks.push(chunk));
@@ -73,7 +70,7 @@ async function call(pathname) {
     eventId: "test-event",
     deliveryId: "test-delivery",
     validateUrl: testValidator,
-    ca: cert,
+    ca: testCertificate.cert,
   });
 }
 
@@ -149,4 +146,6 @@ try {
 
     server.close(resolve);
   });
+
+  testCertificate.cleanup();
 }

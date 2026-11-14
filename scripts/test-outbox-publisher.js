@@ -34,4 +34,3 @@ try {
 
   await pool.end();
 }
-1 Qaz
