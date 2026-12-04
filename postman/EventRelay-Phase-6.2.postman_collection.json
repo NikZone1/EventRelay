@@ -1,0 +1,357 @@
+{
+  "info": {
+    "name": "EventRelay - Phase 6.2 Manual API Testing",
+    "description": "Manual API verification for the currently implemented EventRelay public routes. Configure collection variables before running requests.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000/api/eventRelay",
+      "type": "string"
+    },
+    {
+      "key": "apiKey",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "idempotencyKey",
+      "value": "phase6-manual-event-001",
+      "type": "string"
+    },
+    {
+      "key": "eventType",
+      "value": "phase6.manual.created",
+      "type": "string"
+    },
+    {
+      "key": "eventPayload",
+      "value": "{\"orderId\":\"manual-order-001\",\"source\":\"postman\"}",
+      "type": "string"
+    },
+    {
+      "key": "deliveryId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "eventId",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Health check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "description": "Confirms that the EventRelay API process is listening.",
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["health"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('returns HTTP 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test('reports EventRelay health', function () {",
+                  "    pm.expect(body.status).to.eql('ok');",
+                  "    pm.expect(body.service).to.eql('EventRelay');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Authentication",
+      "item": [
+        {
+          "name": "Get current tenant",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{apiKey}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "Verifies that the configured API key is active and identifies its tenant.",
+            "url": {
+              "raw": "{{baseUrl}}/v1/auth/me",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "auth", "me"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('returns HTTP 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test('returns tenant and API key identifiers', function () {",
+                  "    pm.expect(body.tenantId).to.be.a('string').and.not.empty;",
+                  "    pm.expect(body.apiKeyId).to.be.a('string').and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Event ingestion and idempotency",
+      "item": [
+        {
+          "name": "1 - Ingest event",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{apiKey}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "Creates the event and its transactional outbox record. Run this before the replay requests.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventType\": \"{{eventType}}\",\n  \"payload\": {{eventPayload}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/events",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "events"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('returns HTTP 201', function () {",
+                  "    pm.response.to.have.status(201);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test('creates an event without replaying it', function () {",
+                  "    pm.expect(body.idempotentReplay).to.eql(false);",
+                  "    pm.expect(body.data.id).to.be.a('string').and.not.empty;",
+                  "    pm.expect(body.data.event_type).to.eql(pm.collectionVariables.get('eventType'));",
+                  "});",
+                  "pm.collectionVariables.set('eventId', body.data.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2 - Replay identical event",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{apiKey}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "Re-sends the identical request with the same Idempotency-Key. It should return the original event.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventType\": \"{{eventType}}\",\n  \"payload\": {{eventPayload}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/events",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "events"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('returns HTTP 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test('returns the original event as an idempotent replay', function () {",
+                  "    pm.expect(body.idempotentReplay).to.eql(true);",
+                  "    pm.expect(body.data.id).to.eql(pm.collectionVariables.get('eventId'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3 - Reject conflicting payload",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{apiKey}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "Reuses the same Idempotency-Key with a modified payload. The API must reject it as a conflict.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eventType\": \"{{eventType}}\",\n  \"payload\": {\n    \"orderId\": \"manual-order-conflict\",\n    \"source\": \"postman-conflict\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/events",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "events"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('returns HTTP 409', function () {",
+                  "    pm.response.to.have.status(409);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test('reports idempotency key conflict', function () {",
+                  "    pm.expect(body.error.code).to.eql('IDEMPOTENCY_KEY_REUSED');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Delivery replay",
+      "item": [
+        {
+          "name": "Replay dead delivery",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{apiKey}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "Replays a delivery only when deliveryId identifies a dead delivery belonging to the authenticated tenant. Set deliveryId manually before running.",
+            "url": {
+              "raw": "{{baseUrl}}/v1/events/deliveries/{{deliveryId}}/replay",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "events", "deliveries", "{{deliveryId}}", "replay"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('returns HTTP 202 for a replayable dead delivery', function () {",
+                  "    pm.response.to.have.status(202);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test('confirms the delivery was queued', function () {",
+                  "    pm.expect(body.message).to.eql('Delivery queued for replay.');",
+                  "    pm.expect(body.data.id).to.eql(pm.collectionVariables.get('deliveryId'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
